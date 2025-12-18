@@ -1,0 +1,275 @@
+Project Root: /Users/weijian.deng/Desktop/cpp
+============================================================
+   📄 CMakeLists.txt
+   -------------------- START CODE --------------------
+cmake_minimum_required(VERSION 3.14)
+project(MyConcurrencyLib CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+
+include_directories(include)
+
+include(FetchContent)
+
+FetchContent_Declare(
+  googletest
+  URL https://github.com/google/googletest/archive/refs/tags/v1.14.0.zip
+)
+set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(googletest)
+
+FetchContent_Declare(
+  googlebenchmark
+  GIT_REPOSITORY https://github.com/google/benchmark.git
+  GIT_TAG v1.8.3
+)
+set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(googlebenchmark)
+
+add_subdirectory(tests)
+add_subdirectory(benchmarks)
+
+   --------------------  END CODE  --------------------
+   📄 code.txt
+   -------------------- START CODE --------------------
+
+   --------------------  END CODE  --------------------
+
+📁 include
+   📄 SPSCQueue.h
+   -------------------- START CODE --------------------
+#include <atomic>
+#include <cstddef>
+#include <memory>
+#include <new>
+#include <stdexcept>
+#include <type_traits>
+
+#ifdef __cpp_lib_hardware_interference_size
+using std::hardware_constructive_interference_size;
+using std::hardware_destructive_interference_size;
+#else
+constexpr std::size_t hardware_constructive_interference_size = 64;
+constexpr std::size_t hardware_destructive_interference_size = 64;
+#endif
+
+template<typename T>
+class SPSCQueue {
+public:
+    explicit SPSCQueue(const size_t capacity) : capacity_(capacity) {
+        size_t alloc_size = sizeof(T) * (capacity_ + 1);
+        buffer_ = static_cast<T *>(std::aligned_alloc(alignof(T), alloc_size));
+        if (!buffer_) throw std::bad_alloc();
+    }
+
+    ~SPSCQueue() {
+        while (front_.load(std::memory_order_relaxed) != tail_.load(std::memory_order_relaxed)) {
+            size_t idx = front_.load(std::memory_order_relaxed);
+            buffer_[idx].~T();
+            front_.store((idx + 1) % (capacity_ + 1), std::memory_order_relaxed);
+        }
+        std::free(buffer_);
+    }
+
+    SPSCQueue(const SPSCQueue &) = delete;
+
+    SPSCQueue operator=(const SPSCQueue &) = delete;
+
+    template<typename... Args>
+    bool emplace(Args &&... args) {
+        const size_t curr_tail = tail_.load(std::memory_order_relaxed);
+        const size_t next_tail = (curr_tail + 1) % (capacity_ + 1);
+
+        if (next_tail == front_cache_) {
+            front_cache_ = front_.load(std::memory_order_acquire);
+            if (next_tail == front_cache_) {
+                return false;
+            }
+        }
+
+        new(&buffer_[curr_tail]) T(std::forward<Args>(args)...);
+        tail_.store(next_tail, std::memory_order_release);
+        return true;
+    }
+
+    bool push(const T &item) {
+        return emplace(item);
+    }
+
+    bool push(T &&item) {
+        return emplace(std::move(item));
+    }
+
+    bool pop(T &v) {
+        const size_t curr_front = front_.load(std::memory_order_relaxed);
+        const size_t next_front = (curr_front + 1) % (capacity_ + 1);
+
+        if (next_front == tail_cache_) {
+            tail_cache_ = tail_.load(std::memory_order_acquire);
+            if (next_front == tail_cache_) {
+                return false;
+            }
+        }
+
+        v = std::move(buffer_[curr_front]);
+        buffer_[curr_front].~T();
+        front_.store(next_front, std::memory_order_release);
+        return true;
+    }
+
+    T &top() {
+        return buffer_[front_cache_];
+    }
+
+    bool empty() const {
+        return front_.load(std::memory_order_relaxed) == tail_.load(std::memory_order_relaxed);
+    }
+
+private:
+    const size_t capacity_;
+    T *buffer_;
+
+    // 生产者修改tail，消费者读取tail
+    alignas(hardware_destructive_interference_size) std::atomic<size_t> tail_{0};
+    size_t front_cache_{0};
+
+    // 消费者修改front，生产者读取front
+    alignas(hardware_destructive_interference_size) std::atomic<size_t> front_{0};
+    size_t tail_cache_{0};
+};
+
+   --------------------  END CODE  --------------------
+
+📁 tests
+   📄 CMakeLists.txt
+   -------------------- START CODE --------------------
+add_executable(unit_tests test_SPSCQueue.cpp)
+
+target_link_libraries(unit_tests GTest::gtest_main)
+
+include(GoogleTest)
+gtest_discover_tests(unit_tests)
+
+   --------------------  END CODE  --------------------
+   📄 test_SPSCQueue.cpp
+   -------------------- START CODE --------------------
+#include <gtest/gtest.h>
+#include <thread>
+#include <vector>
+#include <atomic>
+#include "SPSCQueue.h"
+
+TEST(SPSCQueueTest, SingleProducerSingleConsumerCorrectness) {
+    // 容量 1024
+    SPSCQueue<int> q(1024);
+
+    const int NUM_ITEMS = 1000000;
+    std::atomic<bool> producer_done{false};
+
+    // 生产者线程
+    std::thread producer([&]() {
+        for (int i = 0; i < NUM_ITEMS; ++i) {
+            // 忙等待写入
+            while (!q.push(i)) {
+                std::this_thread::yield();
+            }
+        }
+        producer_done = true;
+    });
+
+    // 消费者线程
+    std::thread consumer([&]() {
+        int val = -1;
+        for (int i = 0; i < NUM_ITEMS; ++i) {
+            // 忙等待读取
+            while (!q.pop(val)) {
+                std::this_thread::yield();
+            }
+            // 强校验：顺序必须一致
+            ASSERT_EQ(val, i) << "Value mismatch at index " << i;
+        }
+    });
+
+    producer.join();
+    consumer.join();
+
+    // 最终队列应该为空
+    EXPECT_TRUE(q.empty());
+}
+   --------------------  END CODE  --------------------
+
+📁 benchmarks
+   📄 CMakeLists.txt
+   -------------------- START CODE --------------------
+add_executable(perf_bench bench_SPSCQueue.cpp)
+
+target_link_libraries(perf_bench benchmark::benchmark pthread)
+
+   --------------------  END CODE  --------------------
+   📄 bench_SPSCQueue.cpp
+   -------------------- START CODE --------------------
+#include <chrono>
+#include <iostream>
+#include <thread>
+#include <iomanip>
+#include <gtest/gtest.h>
+#include "SPSCQueue.h"
+
+void benchmark_spsc() {
+    // 队列大小设置大一点，减少满/空的概率，测试纯粹的并发开销
+    const size_t Q_SIZE = 1024 * 64;
+    const size_t ITERATIONS = 100000000; // 1亿次操作
+
+    SPSCQueue<int> q(Q_SIZE);
+
+    auto start = std::chrono::high_resolution_clock::now();
+
+    std::thread producer([&]() {
+        for (size_t i = 0; i < ITERATIONS; ++i) {
+            while (!q.push(1)) {
+                // 如果是 benchmark，尽量不要 yield，让 CPU 跑满，测试极限吞吐
+                // 除非想测试 latency
+            }
+        }
+    });
+
+    std::thread consumer([&]() {
+        int val;
+        for (size_t i = 0; i < ITERATIONS; ++i) {
+            while (!q.pop(val)) {
+            }
+        }
+    });
+
+    producer.join();
+    consumer.join();
+
+    auto end = std::chrono::high_resolution_clock::now();
+    std::chrono::duration<double> diff = end - start;
+
+    double seconds = diff.count();
+    double ops = ITERATIONS * 2.0; // Push + Pop
+
+    std::cout << "SPSC Queue Benchmark:\n";
+    std::cout << "  Iterations: " << ITERATIONS << "\n";
+    std::cout << "  Time:       " << std::fixed << std::setprecision(4) << seconds << " s\n";
+    std::cout << "  Throughput: " << std::fixed << std::setprecision(2)
+              << (ops / seconds / 1e6) << " M ops/sec\n" << std::endl;
+}
+
+int main(int argc, char **argv) {
+    testing::InitGoogleTest(&argc, argv);
+
+    std::cout << "Running Correctness Tests...\n";
+    int ret = RUN_ALL_TESTS();
+
+    if (ret == 0) {
+        std::cout << "Running Benchmark...\n";
+        benchmark_spsc();
+    }
+
+    return ret;
+}
+   --------------------  END CODE  --------------------
+
+📁 src

@@ -1,0 +1,1 @@
+/usr/bin/clang++ -O3 -DNDEBUG CMakeFiles/perf_bench_spsc.dir/bench_SPSCQueue.cpp.o -o perf_bench_spsc  ../lib/libgtest.a ../_deps/googlebenchmark-build/src/libbenchmark.a -lpthread -lpthread -pthread -lrt

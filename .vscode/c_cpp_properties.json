@@ -1,0 +1,22 @@
+{
+    "configurations": [
+        {
+            "name": "Linux",
+            "includePath": [
+                "${workspaceFolder}/**",
+                "/opt/viking/soft/clang/clang-17/include/**",
+                "/opt/viking/soft/clang/clang-17/include/c++/v1/**",
+                "/usr/include/**",
+                "/usr/local/include/**",
+                "/opt/viking/cpp/include/**",
+                "/opt/viking/soft/clang/clang-17/lib/clang/17/include/**"
+            ],
+            "defines": [],
+            "compilerPath": "/usr/bin/gcc",
+            "cStandard": "c17",
+            "cppStandard": "gnu++17",
+            "intelliSenseMode": "linux-gcc-x64"
+        }
+    ],
+    "version": 4
+}

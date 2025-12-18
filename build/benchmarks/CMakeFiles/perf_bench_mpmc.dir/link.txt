@@ -1,0 +1,1 @@
+/usr/bin/clang++ -O3 -DNDEBUG CMakeFiles/perf_bench_mpmc.dir/bench_MPMCQueue.cpp.o -o perf_bench_mpmc  ../lib/libgtest.a ../_deps/googlebenchmark-build/src/libbenchmark.a -lpthread -lpthread -pthread -lrt
